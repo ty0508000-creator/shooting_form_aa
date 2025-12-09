@@ -12,6 +12,7 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 from pathlib import Path
+from ultralytics import YOLO  # OpenVINO 변환을 위해 추가
 
 # 로컬 모듈 임포트
 from config import Config
@@ -64,7 +65,7 @@ def load_models():
     return pose_analyzer, ball_detector, feedback_generator
 
 
-def render_analysis_page(db, selected_model):
+def render_analysis_page(db, selected_model, shooting_hand='right', ball_color_option="기본 (주황/갈색 혼합)"):
     """내 슛 분석 페이지"""
     col1, col2 = st.columns([1, 1])
     
@@ -105,38 +106,59 @@ def render_analysis_page(db, selected_model):
             # --- 사람 선택 로직 ---
             target_id = None
             
-            # 첫 프레임에서 사람 감지
-            cap = cv2.VideoCapture(video_path)
-            ret, first_frame = cap.read()
-            cap.release()
+            # Session State 키 초기화
+            if 'detection_results' not in st.session_state:
+                st.session_state.detection_results = {}
             
-            if ret:
-                # 임시 PoseAnalyzer로 감지
-                with st.spinner("사람 감지 중..."):
-                    temp_pose_analyzer = PoseAnalyzer(model_name=selected_model)
-                    detected_people = temp_pose_analyzer.detect_all_poses(first_frame)
+            # 현재 파일에 대한 캐시 키 생성
+            file_key = f"{uploaded_file.name}_{uploaded_file.size}"
+            
+            # 캐시된 결과가 없거나 파일이 변경된 경우 감지 수행
+            if file_key not in st.session_state.detection_results:
+                cap = cv2.VideoCapture(video_path)
+                ret, first_frame = cap.read()
+                cap.release()
+                
+                if ret:
+                    with st.spinner("사람 감지 중..."):
+                        temp_pose_analyzer = PoseAnalyzer(model_name=selected_model)
+                        detected_people = temp_pose_analyzer.detect_all_poses(first_frame)
+                        
+                        # 감지된 사람들에 ID 표시하여 이미지 생성
+                        selection_frame = first_frame.copy()
+                        options = {}
+                        
+                        for person in detected_people:
+                            pid = person['id']
+                            bbox = person['bbox']
+                            x1, y1, x2, y2 = map(int, bbox)
+                            
+                            # 박스 그리기
+                            cv2.rectangle(selection_frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                            # ID 텍스트
+                            label = f"ID: {pid}"
+                            cv2.putText(selection_frame, label, (x1, y1 - 10), 
+                                       cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
+                            
+                            options[pid] = f"ID {pid}"
+                        
+                        # 결과 캐싱
+                        st.session_state.detection_results[file_key] = {
+                            'detected_people': detected_people,
+                            'selection_frame': selection_frame,
+                            'options': options
+                        }
+            
+            # 캐시된 결과 사용
+            if file_key in st.session_state.detection_results:
+                cached_data = st.session_state.detection_results[file_key]
+                detected_people = cached_data['detected_people']
+                selection_frame = cached_data['selection_frame']
+                options = cached_data['options']
                 
                 if len(detected_people) > 0:
                     st.subheader("👤 분석할 사람 선택")
                     st.info("영상에서 분석할 사람의 ID를 선택해주세요.")
-                    
-                    # 감지된 사람들에 ID 표시하여 이미지 생성
-                    selection_frame = first_frame.copy()
-                    options = {}
-                    
-                    for person in detected_people:
-                        pid = person['id']
-                        bbox = person['bbox']
-                        x1, y1, x2, y2 = map(int, bbox)
-                        
-                        # 박스 그리기
-                        cv2.rectangle(selection_frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-                        # ID 텍스트
-                        label = f"ID: {pid}"
-                        cv2.putText(selection_frame, label, (x1, y1 - 10), 
-                                   cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
-                        
-                        options[pid] = f"ID {pid}"
                     
                     # 이미지 표시
                     st.image(bgr_to_rgb(selection_frame), caption="감지된 사람 (ID를 확인하세요)", use_container_width=True)
@@ -150,22 +172,46 @@ def render_analysis_page(db, selected_model):
                     target_id = selected_option
                 else:
                     st.warning("⚠️ 영상 첫 프레임에서 사람이 감지되지 않았습니다.")
+            else:
+                st.error("영상 로드에 실패했습니다.")
             
             # 분석 시작 버튼
             if st.button("🎯 자유투 분석 시작", type="primary", use_container_width=True):
                 with st.spinner('🔄 영상 분석 중... 잠시만 기다려주세요'):
                     try:
+                        # 공 색상 설정
+                        if ball_color_option == "밝은 주황색 (고무공)":
+                            lower_orange = (5, 100, 100)
+                            upper_orange = (20, 255, 255)
+                        elif ball_color_option == "어두운 갈색 (가죽공)":
+                            lower_orange = (0, 40, 30)
+                            upper_orange = (20, 200, 200)
+                        elif ball_color_option == "흰색 (White)":
+                            # 흰색: 채도(S)가 낮고 명도(V)가 높음
+                            lower_orange = (0, 0, 200)
+                            upper_orange = (180, 30, 255)
+                        elif ball_color_option == "검정색 (Black)":
+                            # 검정색: 명도(V)가 매우 낮음
+                            lower_orange = (0, 0, 0)
+                            upper_orange = (180, 255, 30)
+                        else: # 기본
+                            lower_orange = Config.BALL_COLOR_LOWER
+                            upper_orange = Config.BALL_COLOR_UPPER
+
                         # 모델 로드
                         pose_analyzer = PoseAnalyzer(
                             model_name=selected_model,
                             conf_threshold=Config.POSE_CONFIDENCE
                         )
-                        ball_detector = BallDetector()
+                        ball_detector = BallDetector(
+                            lower_orange=lower_orange,
+                            upper_orange=upper_orange
+                        )
                         shot_detector = ShotDetector(pose_analyzer, ball_detector)
                         feedback_gen = FeedbackGenerator()
                         
                         # 영상 분석
-                        result = shot_detector.analyze_video(video_path, target_id=target_id)
+                        result = shot_detector.analyze_video(video_path, target_id=target_id, shooting_hand=shooting_hand)
                         
                         # 요약 정보 생성
                         summary = shot_detector.get_shot_summary(result)
@@ -337,9 +383,24 @@ def render_analysis_page(db, selected_model):
                 for tip in feedback['tips']:
                     st.info(tip)
             
-            # 상세 분석 데이터 (확장 가능)
-            with st.expander("📈 상세 분석 데이터"):
-                st.json(result_data['summary'])
+            # 분석 결과 요약 표시
+            st.json(summary)
+            
+            # 내 DB에 저장 (UI 개선)
+            with st.expander("💾 내 DB에 저장하기", expanded=True):
+                col_u1, col_u2 = st.columns([2, 1])
+                with col_u1:
+                    user_name = st.text_input("사용자 이름 (ID)", value="User", key="save_user_name")
+                with col_u2:
+                    shot_result_user = st.selectbox("슛 결과", ["Make (성공)", "Miss (실패)"], key="save_user_result")
+                
+                if st.button("기록 저장", type="primary", use_container_width=True):
+                    if user_name:
+                        is_make = "Make" if "Make" in shot_result_user else "Miss"
+                        db.save_shot(user_name, summary, uploaded_file.name, is_pro=False, result=is_make)
+                        st.success(f"✅ {user_name}님의 슛 데이터가 저장되었습니다!")
+                    else:
+                        st.warning("사용자 이름을 입력해주세요.")
             
             # 다시 분석하기 버튼
             if st.button("🔄 다른 영상 분석하기", use_container_width=True):
@@ -357,10 +418,10 @@ def render_analysis_page(db, selected_model):
 
 
 def render_db_page(db, selected_model):
-    """프로 선수 DB 관리 페이지"""
-    st.header("🏆 프로 선수 데이터베이스 관리")
+    """DB 관리 페이지 (프로/내 DB 통합)"""
+    st.header("💾 데이터베이스 관리")
     
-    tab1, tab2 = st.tabs(["📝 데이터 등록", "📋 데이터 목록"])
+    tab1, tab2, tab3 = st.tabs(["🏆 프로 선수 DB", "👤 내 슛 DB", "📋 데이터 목록"])
     
     with tab1:
         st.subheader("프로 선수 영상 분석 및 등록")
@@ -438,7 +499,7 @@ def render_db_page(db, selected_model):
                             
                             # DB 저장
                             is_make = "Make" if "Make" in shot_result else "Miss"
-                            db.save_shot(player_name, summary, uploaded_file.name, "Free Throw", is_make)
+                            db.save_shot(player_name, summary, uploaded_file.name, "Free Throw", is_make, is_pro=True)
                             
                             st.success(f"✅ {player_name} 선수의 데이터가 저장되었습니다!")
                             
@@ -460,8 +521,120 @@ def render_db_page(db, selected_model):
             4. 저장된 데이터는 '내 슛 분석' 시 비교 데이터로 사용됩니다.
             """)
 
+    # --- Tab 2: 내 슛 DB (신규 추가) ---
     with tab2:
-        st.subheader("등록된 슛 데이터 목록")
+        st.subheader("👤 내 슛 기록 확인")
+        user_id_input = st.text_input("조회할 사용자 이름 (ID)", placeholder="예: User")
+        
+        if st.button("조회하기"):
+            if user_id_input:
+                history_df = db.get_user_history(user_id_input)
+                if not history_df.empty:
+                    st.success(f"총 {len(history_df)}개의 기록을 찾았습니다.")
+                    
+                    # 전체 기록 표시
+                    st.markdown("### 📋 전체 기록")
+                    st.dataframe(history_df)
+                    
+                    # --- 성공한 슛 분석 및 점수 산정 ---
+                    st.markdown("---")
+                    st.subheader("🏆 성공한 슛(Make) 분석 및 점수")
+                    
+                    # 'result' 컬럼이 있는지 확인하고 필터링
+                    if 'result' in history_df.columns:
+                        make_df = history_df[history_df['result'] == 'Make'].copy()
+                    else:
+                        # 컬럼이 없으면(구버전 데이터) 전체를 대상으로 하거나 스킵
+                        make_df = pd.DataFrame()
+                        st.warning("데이터베이스에 결과(Make/Miss) 정보가 없는 데이터가 포함되어 있습니다.")
+
+                    if not make_df.empty:
+                        # 1. 사용자 맞춤형 기준값 계산 (성공한 슛의 평균)
+                        avg_setup_elbow = make_df['setup_elbow_angle'].mean()
+                        avg_release_angle = make_df['release_angle'].mean()
+                        avg_release_elbow = make_df['release_elbow_angle'].mean()
+                        
+                        st.info(f"""
+                        **📊 내 성공 슛 기반 맞춤형 기준 (평균 ±5° 허용)**
+                        - **Setup 팔꿈치:** {avg_setup_elbow:.1f}° (범위: {avg_setup_elbow-5:.1f}° ~ {avg_setup_elbow+5:.1f}°)
+                        - **Release 각도:** {avg_release_angle:.1f}° (범위: {avg_release_angle-5:.1f}° ~ {avg_release_angle+5:.1f}°)
+                        - **Release 팔꿈치:** {avg_release_elbow:.1f}° (범위: {avg_release_elbow-5:.1f}° ~ {avg_release_elbow+5:.1f}°)
+                        """)
+
+                        # 2. 점수 계산 로직 (동적 기준 적용)
+                        def calculate_score(row):
+                            score = 100
+                            
+                            def get_deduction(val, center_val):
+                                if pd.isna(val) or pd.isna(center_val):
+                                    return 0
+                                min_val = center_val - 5
+                                max_val = center_val + 5
+                                
+                                if val < min_val:
+                                    return (min_val - val) * 0.5
+                                elif val > max_val:
+                                    return (val - max_val) * 0.5
+                                return 0
+
+                            # 각 항목별 감점 적용
+                            score -= get_deduction(row.get('setup_elbow_angle'), avg_setup_elbow)
+                            score -= get_deduction(row.get('release_angle'), avg_release_angle)
+                            score -= get_deduction(row.get('release_elbow_angle'), avg_release_elbow)
+                            
+                            return int(max(0, min(100, score)))
+
+                        make_df['form_score'] = make_df.apply(calculate_score, axis=1)
+                        
+                        # 평균 점수
+                        avg_score = make_df['form_score'].mean()
+                        st.metric("평균 슛 폼 점수 (내 성공 패턴 기준)", f"{avg_score:.1f}점")
+                        
+                        # 최고 점수 슛
+                        best_shot = make_df.loc[make_df['form_score'].idxmax()]
+                        st.success(f"🌟 **최고의 슛 (점수: {best_shot['form_score']}점)** - 날짜: {best_shot['created_at']}")
+                        
+                        # 점수 분포 차트
+                        fig_score = px.bar(make_df, x='created_at', y='form_score',
+                                         title='성공한 슛의 폼 점수 변화 (내 맞춤 기준)',
+                                         color='form_score',
+                                         color_continuous_scale='Viridis')
+                        fig_score.add_hline(y=avg_score, line_dash="dash", line_color="red", annotation_text="Average")
+                        st.plotly_chart(fig_score, use_container_width=True)
+                        
+                        st.markdown("#### 📝 성공한 슛 상세 데이터 (점수 포함)")
+                        st.dataframe(make_df[['created_at', 'form_score', 'setup_elbow_angle', 'release_angle', 'release_elbow_angle', 'video_name']])
+                        
+                    else:
+                        st.info("아직 'Make(성공)'로 기록된 슛 데이터가 없습니다. 슛을 분석하고 저장할 때 'Make'를 선택해주세요.")
+
+                    # --- 기존 추세 그래프 ---
+                    st.markdown("---")
+                    st.markdown("### 📈 전체 슛 폼 변화 추이")
+                    
+                    col_g1, col_g2 = st.columns(2)
+                    with col_g1:
+                        # 날짜별 팔꿈치 각도 변화
+                        fig = px.line(history_df, x='created_at', y='setup_elbow_angle', 
+                                    title='Setup 팔꿈치 각도 변화', markers=True)
+                        fig.add_hline(y=90, line_dash="dash", line_color="green", annotation_text="Ideal (90°)")
+                        st.plotly_chart(fig, use_container_width=True)
+                    
+                    with col_g2:
+                        # 날짜별 릴리즈 각도 변화
+                        fig2 = px.line(history_df, x='created_at', y='release_angle', 
+                                     title='Release 발사 각도 변화', markers=True)
+                        fig2.add_hline(y=50, line_dash="dash", line_color="green", annotation_text="Ideal (50°)")
+                        st.plotly_chart(fig2, use_container_width=True)
+                    
+                else:
+                    st.info("저장된 기록이 없습니다.")
+            else:
+                st.warning("사용자 이름을 입력해주세요.")
+
+    # --- Tab 3: 전체 데이터 목록 (기존 Tab 2 내용 이동) ---
+    with tab3:
+        st.subheader("등록된 프로 선수 데이터 목록")
         df = db.get_all_shots()
         if not df.empty:
             st.dataframe(df)
@@ -529,26 +702,68 @@ def main():
         st.markdown("---")
         st.header("⚙️ 설정")
         
+        # 슈팅 핸드 선택
+        shooting_hand_option = st.radio(
+            "🏀 슈팅 핸드 (주로 쓰는 손)",
+            ("오른손 (Right)", "왼손 (Left)"),
+            index=0
+        )
+        shooting_hand = 'right' if shooting_hand_option == "오른손 (Right)" else 'left'
+        
+        # 공 색상 선택
+        ball_color_option = st.selectbox(
+            "🏀 농구공 색상",
+            ["기본 (주황/갈색 혼합)", "밝은 주황색 (고무공)", "어두운 갈색 (가죽공)", "흰색 (White)", "검정색 (Black)"],
+            index=0
+        )
+        
         # 모델 선택
         model_size = st.selectbox(
-            "YOLOv8 모델 크기",
-            ["nano (빠름)", "small (권장)", "medium (정확함)"],
-            index=1
+            "YOLO11 모델 크기",
+            ["nano (빠름)", "small (권장)", "medium (정확함)", "large (매우 정확함)", "xlarge (최고 성능)"],
+            index=4
         )
         
         model_map = {
-            "nano (빠름)": "yolov8n-pose.pt",
-            "small (권장)": "yolov8s-pose.pt",
-            "medium (정확함)": "yolov8m-pose.pt"
+            "nano (빠름)": "yolo11n-pose.pt",
+            "small (권장)": "yolo11s-pose.pt",
+            "medium (정확함)": "yolo11m-pose.pt",
+            "large (매우 정확함)": "yolo11l-pose.pt",
+            "xlarge (최고 성능)": "yolo11x-pose.pt"
         }
         selected_model = model_map[model_size]
         
+        # OpenVINO 가속 옵션
+        use_openvino = st.checkbox("OpenVINO 가속 사용 (Intel CPU/GPU)", value=False, help="Intel CPU/GPU를 사용하여 분석 속도를 높입니다. 최초 실행 시 모델 변환 시간이 소요됩니다.")
+        
+        if use_openvino:
+            # OpenVINO 모델 경로 설정
+            # export 시 _openvino_model 접미사가 붙은 폴더가 생성됨
+            openvino_model_path = os.path.splitext(selected_model)[0] + "_openvino_model"
+            
+            # 모델이 없으면 변환
+            if not os.path.exists(openvino_model_path):
+                with st.spinner(f"🚀 OpenVINO 모델로 최적화 중... ({selected_model})"):
+                    try:
+                        # 모델 로드 및 변환
+                        model = YOLO(selected_model)
+                        model.export(format="openvino")
+                        st.success(f"✅ OpenVINO 변환 완료!")
+                    except Exception as e:
+                        st.error(f"❌ OpenVINO 변환 실패: {e}")
+                        # 실패 시 원본 모델 사용
+                        use_openvino = False
+            
+            if use_openvino:
+                selected_model = openvino_model_path
+                st.caption(f"🚀 OpenVINO 가속 활성화됨: {os.path.basename(selected_model)}")
+        
         st.markdown("---")
-        st.info("🏀 **Powered by YOLOv8-Pose & Streamlit**")
+        st.info("🏀 **Powered by YOLO11-Pose & Streamlit**")
 
     # 페이지 라우팅
     if page == "🏀 내 슛 분석":
-        render_analysis_page(db, selected_model)
+        render_analysis_page(db, selected_model, shooting_hand, ball_color_option)
     else:
         render_db_page(db, selected_model)
 

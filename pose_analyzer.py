@@ -1,7 +1,7 @@
 """
-YOLOv8-Pose 기반 포즈 분석 모듈
+YOLO11-Pose 기반 포즈 분석 모듈
 
-이 모듈은 Ultralytics의 YOLOv8-Pose 모델을 사용하여
+이 모듈은 Ultralytics의 YOLO11-Pose 모델을 사용하여
 농구 슛 영상에서 사람의 17개 관절 포인트를 추적하고
 각도 및 거리를 계산합니다.
 """
@@ -13,9 +13,9 @@ from typing import Dict, List, Tuple, Optional
 
 
 class PoseAnalyzer:
-    """YOLOv8-Pose를 사용한 포즈 분석 클래스"""
+    """YOLO11-Pose를 사용한 포즈 분석 클래스"""
     
-    # YOLOv8-Pose 관절 인덱스 (COCO keypoints format)
+    # YOLO11-Pose 관절 인덱스 (COCO keypoints format)
     KEYPOINTS = {
         'nose': 0,
         'left_eye': 1,
@@ -36,12 +36,12 @@ class PoseAnalyzer:
         'right_ankle': 16
     }
     
-    def __init__(self, model_name: str = 'yolov8n-pose.pt', conf_threshold: float = 0.5):
+    def __init__(self, model_name: str = 'yolo11x-pose.pt', conf_threshold: float = 0.5):
         """
         포즈 분석기 초기화
         
         Args:
-            model_name: YOLOv8 모델 이름 (n, s, m, l, x)
+            model_name: YOLO11 모델 이름 (n, s, m, l, x)
             conf_threshold: 신뢰도 임계값
         """
         self.model = YOLO(model_name)
@@ -345,12 +345,13 @@ class PoseAnalyzer:
         
         return frame_copy
     
-    def analyze_shooting_form(self, pose_data: Dict) -> Dict:
+    def analyze_shooting_form(self, pose_data: Dict, shooting_hand: str = 'right') -> Dict:
         """
         슈팅 폼 종합 분석
         
         Args:
             pose_data: detect_pose()의 결과
+            shooting_hand: 'right' 또는 'left'
             
         Returns:
             분석 결과 딕셔너리
@@ -358,8 +359,8 @@ class PoseAnalyzer:
         if pose_data is None:
             return {}
         
-        # 슈팅팔 감지 (오른손잡이 가정, 나중에 자동 감지로 개선 가능)
-        shooting_arm = 'right'
+        # 슈팅팔 설정
+        shooting_arm = shooting_hand
         
         analysis = {
             'elbow_angle': self.get_elbow_angle(pose_data, shooting_arm),

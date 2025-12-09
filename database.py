@@ -45,6 +45,7 @@ class ShotDatabase:
         CREATE TABLE IF NOT EXISTS user_shots (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id TEXT NOT NULL,  -- 사용자 ID 또는 이름
+            result TEXT DEFAULT 'Make', -- 슛 결과 (Make/Miss)
             
             -- Setup Phase
             setup_knee_angle REAL,
@@ -64,6 +65,13 @@ class ShotDatabase:
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """)
+        
+        # 마이그레이션: user_shots 테이블에 result 컬럼이 없으면 추가
+        try:
+            cursor.execute("SELECT result FROM user_shots LIMIT 1")
+        except sqlite3.OperationalError:
+            print("Adding 'result' column to user_shots table...")
+            cursor.execute("ALTER TABLE user_shots ADD COLUMN result TEXT DEFAULT 'Make'")
         
         conn.commit()
         conn.close()
@@ -105,13 +113,14 @@ class ShotDatabase:
             # 일반 사용자 저장
             cursor.execute("""
             INSERT INTO user_shots (
-                user_id,
+                user_id, result,
                 setup_knee_angle, setup_elbow_angle,
                 release_knee_angle, release_elbow_angle, release_angle,
                 ball_velocity, shot_duration, video_name
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 player_name, # user_id로 사용
+                result,      # 결과 (Make/Miss)
                 setup_knee, setup_elbow,
                 release_knee, release_elbow, release_angle,
                 ball_velocity, shot_duration, video_name

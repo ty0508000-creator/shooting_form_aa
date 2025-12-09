@@ -172,13 +172,14 @@ class ShotDetector:
         
         return None
     
-    def analyze_video(self, video_path: str, target_id: Optional[int] = None) -> Dict:
+    def analyze_video(self, video_path: str, target_id: Optional[int] = None, shooting_hand: str = 'right') -> Dict:
         """
         비디오 전체를 분석하여 Setup과 Release 프레임 찾기
         
         Args:
             video_path: 비디오 파일 경로
             target_id: 추적할 대상의 ID (None이면 자동 선택)
+            shooting_hand: 'right' 또는 'left'
             
         Returns:
             분석 결과 딕셔너리
@@ -221,17 +222,17 @@ class ShotDetector:
             shoulder_y = None
             
             if pose_data:
-                elbow_angle = self.pose_analyzer.get_elbow_angle(pose_data, 'right')
+                elbow_angle = self.pose_analyzer.get_elbow_angle(pose_data, shooting_hand)
                 
-                # 손목과 어깨 Y 좌표 추출 (오른손잡이 기준)
+                # 손목과 어깨 Y 좌표 추출 (선택된 손 기준)
                 keypoints = pose_data['keypoints']
-                right_wrist_idx = self.pose_analyzer.KEYPOINTS['right_wrist']
-                right_shoulder_idx = self.pose_analyzer.KEYPOINTS['right_shoulder']
+                wrist_idx = self.pose_analyzer.KEYPOINTS[f'{shooting_hand}_wrist']
+                shoulder_idx = self.pose_analyzer.KEYPOINTS[f'{shooting_hand}_shoulder']
                 
-                if keypoints[right_wrist_idx][1] > 0:
-                    wrist_y = keypoints[right_wrist_idx][1]
-                if keypoints[right_shoulder_idx][1] > 0:
-                    shoulder_y = keypoints[right_shoulder_idx][1]
+                if keypoints[wrist_idx][1] > 0:
+                    wrist_y = keypoints[wrist_idx][1]
+                if keypoints[shoulder_idx][1] > 0:
+                    shoulder_y = keypoints[shoulder_idx][1]
             
             # 데이터 저장
             self.ball_positions.append(ball_pos)

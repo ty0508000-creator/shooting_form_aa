@@ -11,7 +11,7 @@ class Config:
     # 앱 정보
     APP_TITLE = "🏀 AI 농구 슛폼 교정기"
     APP_VERSION = "v3.0"
-    APP_DESCRIPTION = "YOLOv8-Pose와 Streamlit 기반 AI 슛폼 분석기"
+    APP_DESCRIPTION = "YOLO11-Pose와 Streamlit 기반 AI 슛폼 분석기"
     
     # 디렉토리 설정
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -19,8 +19,10 @@ class Config:
     OUTPUT_DIR = os.path.join(BASE_DIR, "outputs")
     TEMP_DIR = os.path.join(BASE_DIR, "temp")
     
-    # YOLOv8 모델 설정
-    YOLO_MODEL = "yolov8n-pose.pt"  # n(nano), s(small), m(medium), l(large), x(xlarge)
+    # YOLO11 모델 설정
+    # n(nano) < s(small) < m(medium) < l(large) < x(xlarge)
+    # 정확도를 위해 가장 무거운 모델(x) 사용
+    YOLO_MODEL = "yolo11x-pose.pt"
     POSE_CONFIDENCE = 0.5
     
     # 공 감지 설정 (HSV)

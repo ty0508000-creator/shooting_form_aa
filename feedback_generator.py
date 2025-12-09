@@ -74,21 +74,37 @@ class FeedbackGenerator:
         elbow_angle = setup_analysis.get('elbow_angle')
         knee_angle = setup_analysis.get('knee_angle')
         
-        # 팔꿈치 각도 체크
+        # 팔꿈치 각도 체크 (사용자 요청: 45~60도 또는 80~100도)
         if elbow_angle is not None:
-            if 90 <= elbow_angle <= 110:
+            # Case 1: 딥 셋업 (Deep Set Point) - 45~60도
+            if 45 <= elbow_angle <= 60:
                 feedback['good_points'].append(
-                    f"✓ 준비 자세의 팔꿈치 각도({elbow_angle:.1f}°)가 이상적입니다!"
+                    f"✓ 준비 자세의 팔꿈치 각도({elbow_angle:.1f}°)가 '딥 셋업(Deep Set)' 범위(45-60°)에 완벽하게 들어옵니다! "
+                    "낮은 자세에서 폭발적인 힘을 낼 수 있는 폼입니다."
                 )
-            elif elbow_angle < 90:
+            # Case 2: 스탠다드 셋업 (Standard Set Point) - 80~100도
+            elif 80 <= elbow_angle <= 100:
+                feedback['good_points'].append(
+                    f"✓ 준비 자세의 팔꿈치 각도({elbow_angle:.1f}°)가 '스탠다드(Standard)' 범위(80-100°)에 완벽하게 들어옵니다! "
+                    "가장 안정적이고 교과서적인 폼입니다."
+                )
+            # Case 3: 너무 굽혀짐 (< 45)
+            elif elbow_angle < 45:
                 feedback['improvements'].append(
-                    f"△ 준비 자세에서 팔꿈치를 조금 더 펴세요 (현재: {elbow_angle:.1f}°, 권장: 90-110°). "
-                    "팔꿈치가 너무 굽혀지면 힘을 충분히 전달하기 어렵습니다."
+                    f"△ 팔꿈치가 너무 많이 굽혀졌습니다 (현재: {elbow_angle:.1f}°). "
+                    "최소 45도 이상으로 펴주세요. 너무 굽히면 슛 동작이 느려질 수 있습니다."
                 )
+            # Case 4: 애매한 구간 (60 < angle < 80)
+            elif 60 < elbow_angle < 80:
+                feedback['improvements'].append(
+                    f"△ 팔꿈치 각도({elbow_angle:.1f}°)가 다소 애매합니다. "
+                    "확실한 '딥 셋업(45-60°)'을 하거나, 안정적인 '스탠다드 셋업(80-100°)' 중 하나를 선택해보세요."
+                )
+            # Case 5: 너무 펴짐 (> 100)
             else:
                 feedback['improvements'].append(
-                    f"△ 준비 자세에서 팔꿈치를 조금 더 굽히세요 (현재: {elbow_angle:.1f}°, 권장: 90-110°). "
-                    "공을 더 안정적으로 컨트롤할 수 있습니다."
+                    f"△ 준비 자세에서 팔꿈치가 너무 펴져 있습니다 (현재: {elbow_angle:.1f}°). "
+                    "80-100도 사이로 굽혀서 공을 안정적으로 받치세요."
                 )
         
         # 무릎 각도 체크
@@ -282,7 +298,26 @@ class FeedbackGenerator:
         # Setup 팔꿈치 각도 (최대 20점 감점)
         if 'setup_analysis' in shot_summary and shot_summary['setup_analysis'].get('elbow_angle'):
             elbow = shot_summary['setup_analysis']['elbow_angle']
-            deviation = abs(elbow - self.IDEAL_SETUP_ELBOW)
+            
+            # 두 가지 이상적인 범위 (45-60 또는 80-100)
+            # 각 범위와의 거리 계산
+            dist_range1 = 0
+            if elbow < 45:
+                dist_range1 = 45 - elbow
+            elif elbow > 60:
+                dist_range1 = elbow - 60
+                
+            dist_range2 = 0
+            if elbow < 80:
+                dist_range2 = 80 - elbow
+            elif elbow > 100:
+                dist_range2 = elbow - 100
+            
+            # 가장 가까운 범위와의 거리 선택
+            deviation = min(dist_range1, dist_range2)
+            
+            # 범위 안에 있으면(deviation=0) 감점 없음
+            # 범위 밖이면 1도당 0.5점 감점
             form_score -= min(deviation * 0.5, 20)
         
         # Release 팔 신전 (최대 15점 감점)
